@@ -1,0 +1,8 @@
+\section{Limitations}
+\label{sec:limits}
+
+The audit is not exhaustive. We examined the rows that the normalizer treats specially and the most common comparison, and found two false claims among about ten rows checked closely; the remaining mapped rows are unaudited, and the rate in this sample should not be extrapolated in either direction. We did not inspect consumers to see whether any of them uses the normalizer's output for common-subexpression sharing today, so the concatenation bug is shown to exist in \sys{} and not shown to have produced a wrong answer downstream.
+
+The store experiments use a single Postgres instance and a synthetic workload. They establish that the failures occur and give their rough frequency at high contention; they do not measure a realistic control-plane write rate, which is usually low enough that C1 and C2 would be rare. C3 and C4 do not depend on contention: a torn epoch needs only a cut that lands between two writes, and the versionless target needs no concurrency at all.
+
+The catalog's CEL coverage is narrow (45 rows), so the claim that users write against a shared semantics holds for a small surface, with the rest of CEL delegated to an interpreter through fallback leaves. The seam between raised IR and a fallback leaf, where values and errors cross from one evaluator to another, is the next place we would look for disagreements.

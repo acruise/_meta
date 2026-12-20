@@ -1,0 +1,35 @@
+\section{The Function Catalog}
+\label{sec:catalog}
+
+\subsection{Rows and columns}
+
+The function catalog has 208 rows. Each row has an identifier that belongs to no external namespace, and up to three mapping columns. \code{internal} names the IR node and drives code generation; a row without it generates nothing. \code{cel} names the CEL operator or method, and so is how users write the operation; a row without it has no surface syntax yet. \code{substrait} names an extension and function; a row without it is local to the family. Figure~\ref{fig:row} shows a row.
+
+\begin{figure}[t]
+\begin{lstlisting}
+- id: add
+  internal: Add
+  cel: "_+_"
+  substrait: { ext: functions_arithmetic, name: add }
+  status: mapped
+  commutative: true
+  params: ["Summable:T", "T"]
+  return: T
+  notes: also string/bytes/list concat and
+         timestamp+duration in CEL
+\end{lstlisting}
+\caption{A catalog row, verbatim except for line breaks. \S\ref{sec:audit} shows that two of its claims are false.}
+\label{fig:row}
+\end{figure}
+
+Each row has a status: \code{mapped} (the populated columns agree), \code{partial} (a mapping exists and the semantics differ, explained in a note), \code{todo} or \code{discard}. Of the 208 rows, 82 are mapped, 1 partial, 62 todo and 63 discarded. Coverage is uneven across columns: 116 rows have an IR node, 161 a Substrait name and 45 a CEL name, and 27 have all three. Most of the catalog is therefore a map from the IR to Substrait, and the CEL surface is small.
+
+Parameters and returns use a small type language with binding variables (\code{T}, \code{K}, \code{V}) that must unify within a row, and constraint classes (\code{Comparable}, \code{Ordered}, \code{Numeric}, \code{Summable}, \code{Sizable}, \code{Castable}) that narrow what a variable can bind to.
+
+\subsection{Semantic metadata}
+
+Beyond the mapping, rows carry the facts that passes need to reason about expressions without hard-coding them. \code{commutative} and \code{short\_circuits} were the first. \code{null\_semantics} says whether a null input yields a null output (\code{propagate}) or is handled by the operation (\code{consume}). Aggregates and higher-order functions are flagged, and a row may declare its coeffects. Two optional blocks were added for consumers that parallelize: \code{algebra} records associativity, invertibility, idempotence and an identity element, together with an \code{exact} flag stating whether associativity holds bitwise or only within a numeric tolerance the consumer supplies; \code{state} describes the accumulator for aggregates. The \code{exact} flag is the device that lets one row serve an analytics consumer that reassociates floating-point sums and a ledger consumer that refuses to.
+
+\subsection{Scoping the Substrait column}
+
+The Substrait column was first written without naming a release, on the assumption that ``the Substrait name for this'' was a fact independent of version. Names, signatures and option encodings have moved between Substrait releases, so the catalog now has a compatibility matrix in a separate file. An unsubscripted Substrait tag asserts compatibility with every release in the matrix and nothing about releases outside it; a tag with an explicit version list narrows the claim. The matrix currently holds one release, and the whole column was checked against it mechanically. The check is at the level of names. It establishes that each named function exists in that release and says nothing about whether its behavior matches the IR's, which is the property \S\ref{sec:audit} examines.

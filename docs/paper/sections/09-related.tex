@@ -1,0 +1,10 @@
+\section{Related Work}
+\label{sec:related}
+
+\emph{Shared operator definitions.} Apache Calcite~\cite{begoli2018} gives engines a shared relational algebra and operator table, and Substrait~\cite{substrait} is a cross-engine plan format with function extensions declared in YAML; the catalog's Substrait column is a mapping into the latter. Both define operators for one language family. The catalog's distinguishing feature is that a row spans an embedded expression language with its own semantics (CEL) and an interchange format, and the audit shows that this is where the difficulty lies. MLIR's operation definition specifications~\cite{lattner2021} generate IR classes from declarative records, as \sys{} generates \code{LogExpr}; we have not found a counterpart there to the hash guard for semantic-only drift.
+
+\emph{Effects and coeffects.} Effect systems~\cite{lucassen1988} describe what a computation may do and coeffect systems~\cite{petricek2014} what it requires of its context. \sys{} uses both as flat annotation sets derived from the catalog rather than as type-and-effect calculi, which is enough for memoization and scheduling decisions and does not support polymorphism over effects.
+
+\emph{Validation.} The two-tier conformance and rule model follows protovalidate~\cite{protovalidate}, which pairs a closed constraint vocabulary with CEL expressions for protobuf messages.
+
+\emph{Versioned storage.} Immutable, append-only versions with references resolved through snapshots are the model of Datomic~\cite{hickey2012} and, with content addressing, of git and of versioned databases such as Dolt. The algebra's coordination argument is the CALM theorem's~\cite{hellerstein2020}, and its commuting mutation modes are those of convergent replicated data types~\cite{shapiro2011}. The audit's finding that coordination reappears in identifier allocation is an instance of a known pattern: a monotone design is coordination-free only if every component, including the allocation of names, is monotone too.
