@@ -1,0 +1,45 @@
+\section{Auditing the Claims}
+\label{sec:audit}
+
+A substrate that centralizes semantics is worth what its claims are worth. We audited two sets of claims: the semantic assertions in catalog rows, against the CEL specification and against the normalizer that consumes them; and the consistency assertions of the persistence algebra, against the store under concurrent use. The harnesses are in \code{docs/paper/experiments}. Store experiments ran against Postgres~16 on a 4-core Linux container with eight client tasks.
+
+\subsection{Catalog rows}
+
+\paragraph{\code{add} is not commutative in CEL.} The \code{add} row maps the IR's \code{Add} to CEL's \code{\_+\_} and declares it commutative, and its own note records that CEL's \code{+} also concatenates strings, byte strings and lists and adds a duration to a timestamp. Concatenation does not commute. The normalizer sorts the operands of \code{Add} by structural hash, so it maps \code{"a" + s} and \code{s + "a"} to the same tree; for this input it emits \code{Add\{s, "a"\}}. We checked the same collapse for lists (\code{[1] + xs}) and byte strings. Because the normalizer exists to let consumers share common subexpressions in a DAG, a consumer that uses it will compute one of the two expressions and return its value for both. The parameter signature \code{["Summable:T", "T"]} also cannot express timestamp plus duration, whose operands have different types, so the type language and the note contradict each other in the same row.
+
+\paragraph{\code{equal} does not propagate null in CEL.} The \code{equal} row maps \code{Equal} to CEL's \code{\_==\_} and Substrait's \code{equal} and declares \code{null\_semantics: propagate}, with the note ``null input $\rightarrow$ null output''. That is SQL's and Substrait's semantics. In CEL, \code{null} is a value of the null type, \code{null == null} evaluates to \code{true}, and \code{x == null} is the ordinary way to test for an unset field~\cite{cel}. The row is marked \code{mapped}, meaning that the three columns agree, and they do not: a consumer that implements \code{Equal} as the row describes gives CEL users the wrong answer for the most common null test, and one that implements CEL's semantics contradicts the row and the Substrait mapping.
+
+\paragraph{Overflow and other unstated dimensions.} CEL signed integer arithmetic reports an error on overflow; Substrait's arithmetic functions take an overflow option whose default behavior is left to the engine. The catalog has no column for overflow, so the \code{add}, \code{subtract} and \code{multiply} rows are marked \code{mapped} without saying which behavior the IR has. The single \code{partial} row among 82 \code{mapped} ones suggests that \code{partial} is applied only when someone noticed a difference, and that the default status is optimistic. The Substrait column's mechanical check (\S\ref{sec:catalog}) cannot catch any of this, since it checks names.
+
+\paragraph{Reordering connectives is safe only under CEL's semantics.} The normalizer also sorts the operands of \code{\&\&} and \code{||}, which the catalog marks commutative and short-circuiting. CEL defines both as commutative with respect to errors: \code{false \&\& error} and \code{error \&\& false} are both \code{false}~\cite{cel}. Under that definition the reordering is sound. It is unsound for a consumer that evaluates the IR with ordinary left-to-right short-circuiting, where \code{x != 0 \&\& 10 / x > 1} is safe at \code{x = 0} and its normalized form, which may evaluate the division first, is not. The catalog does not state that consumers must implement CEL's error absorption, and the normalizer depends on it.
+
+\subsection{The store under concurrency}
+
+Table~\ref{tab:store} summarizes four experiments.
+
+\begin{table}[t]
+\caption{Control-plane store under concurrent use.}
+\label{tab:store}
+\small
+\begin{tabular}{@{}L{0.48\columnwidth}L{0.44\columnwidth}@{}}
+\toprule
+Experiment & Result \\
+\midrule
+C1: 16 tasks append to one entity, 50 rounds & 556--580 of 800 appends fail (unique violation) \\
+C2: 8 tasks cut epochs, 50 rounds & 350 of 400 cuts fail (unique violation) \\
+C3: a publish writes entities A and B with the same payload, 2{,}000 times, while epochs are cut & 503 of 1{,}049 epochs torn (A$\neq$B) \\
+C3b: as C3, each publish in one transaction & 0 of 1{,}045 epochs torn \\
+C4: floating edge to an entity with no versions, then cut and read & edge accepted; closure read fails \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{C1 and C2: identifiers from \code{max()+1}.} Version numbers and epoch numbers are allocated by inserting \code{max(id)+1} under Postgres's default isolation, READ COMMITTED. Concurrent writers read the same maximum and race to insert the same key; one wins and the others fail with a unique violation that the store neither retries nor distinguishes from other errors. The append-only design has no write-write conflicts in its \emph{content}, but it allocates identifiers as though it did not need to coordinate, and the identifier allocation is where the coordination it avoided reappears. The failures are loud rather than silent, which is the better failure, and they still mean that two writers appending to one entity, which is the normal case for a control plane with more than one operator, fail most of the time.
+
+The semantic lost update that the versioning design (\S\ref{sec:versioning}) describes is also present and is not detectable at all: a writer that read version 3, computed a change and appended version 5 after another writer appended version 4 succeeds, and version 4's change is gone from version 5's content.
+
+\paragraph{C3: no publish unit.} The design requires that an epoch be cut only at a publish boundary, so that a selection never contains half of a multi-entity update. The store's API writes one version per call, each in its own transaction, so it has no notion of a publish, and the cut selects whatever versions have committed. In C3 about half of all epochs captured A's new version with B's old one. This is the torn closure the design warns about, reached by a path that the design's own rule (resolve through the epoch) does not prevent.
+
+\paragraph{C4: referential integrity is not closure integrity.} An entity row can exist with no versions, since creating an entity and writing its first version are separate calls. A floating edge to such an entity satisfies both foreign keys, the entity exists and the null version is exempt, so the write is accepted. The next epoch has no selection for the target, and every closure read through the edge fails with ``no version selected''. The write passed the algebra's only invariant and made a set of reads impossible, which shows that referential integrity over rows is weaker than the property readers need, that every floating reference resolves in every epoch.
+
+\paragraph{Test isolation.} The three integration tests each begin by dropping every table and rerunning the migration, in one shared database. Under the test runner's default parallelism they interleave, and two of three fail on every run we made; run serially, all pass. The documented test command runs them in parallel.

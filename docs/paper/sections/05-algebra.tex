@@ -1,0 +1,20 @@
+\section{The Persistence Algebra}
+\label{sec:algebra}
+
+\subsection{Model}
+
+A control plane stores a domain model: actor types and their schemas, rules, configurations, whatever its consumer manages. The algebra stores such a model without interpreting it. An \emph{entity} has a stable identity. A \emph{version} is an immutable revision of an entity's content, identified by the pair (entity, version number), and a write is always the insertion of a new version. An \emph{edge} from a version to another entity is either \emph{pinned}, naming a version, or \emph{floating}, meaning ``the selected version''. An \emph{epoch} is an append-only snapshot that selects one version of every entity, so that floating edges resolve against it, and a \emph{closure} is everything reachable from a root at an epoch. Payloads are opaque bytes with a consumer-defined type tag. The algebra owns versioning, referencing and epochs and never interpretation; the design notes that the moment the store needs to understand a payload, the abstraction has leaked.
+
+Entity types are versioned by the identical mechanism, in parallel tables, and the pointer from an instance to its type is split across the two identity layers. An entity's header binds the type's identity, and each of the entity's versions pins the type version that was current or explicitly chosen when it was written, so that a later type revision never retypes an existing instance version. Two foreign keys keep the layers consistent: the pinned type version must exist, and the version's type must equal the header's.
+
+\subsection{Referential integrity as the only invariant}
+
+The design's central claim is that, because versions are immutable and appended, writes need no consistency constraint other than referential integrity. There are no write-write conflicts to serialize, since two writers never update the same row; the only non-monotone fact is that a reference requires its referent to exist first, which is what a foreign key orders. In the vocabulary of the CALM theorem~\cite{hellerstein2020}, the content is monotone and needs no coordination beyond the foreign key. Reads of a closure are then nearly free to make consistent: immutable, foreign-key-closed content cannot be observed half-written or dangling under any isolation level, and the only mutable choice, which version is ``latest'', is resolved once by reading an epoch. A stale epoch is an older but coherent snapshot, so recency and coherence are independent.
+
+\subsection{Encoding pinned and floating edges}
+
+Postgres expresses the pinned/floating distinction directly. An edge row carries the target entity and a nullable target version, with a composite foreign key from (entity, version) to the versions table under \code{MATCH SIMPLE}, Postgres's default, which skips the whole composite check when any column is null. A pinned edge is therefore checked against a concrete version and a floating edge is exempt. Because the exemption would otherwise also drop the check that the target entity exists, a second, plain foreign key from the target entity to the entities table is always enforced. \code{MATCH PARTIAL}, which would enforce the non-null columns alone, is unimplemented in Postgres, and this pair of keys is the workaround. A null version encodes only that an edge floats; resolution goes through an epoch's selection, never through \code{max(version)}, because resolving each entity's latest version independently can straddle a publish that updates several entities.
+
+\subsection{One store per project}
+
+There is no tenant or scope column. A store is one project's namespace, every key sits at its natural columns, and two projects that need to coordinate mutations should share a client in front of one owner rather than write to one schema.

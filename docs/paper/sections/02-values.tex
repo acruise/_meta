@@ -1,0 +1,14 @@
+\section{Values and Types}
+\label{sec:values}
+
+\subsection{The type system}
+
+\code{ValueType} is a protobuf \code{oneof} of 27 kinds: boolean, string, signed and unsigned integers at four widths, two floats, date, UUID, IPv4, IPv6, blob and clob; decimal with precision and scale and timestamp with precision and zone; enum, array, map and struct; an \code{EntityRef} that names a target entity type and a key type, which is how the type system expresses a foreign key; a \code{ValueTypeRef} to a named, user-declared type; and schemaless JSON. A companion type catalog maps each kind to its CEL runtime type and its Substrait type, as the function catalog does for operations.
+
+Two decisions shape the rest. First, \emph{nullability belongs to the container}: a struct field, an array's elements and a map's values carry a nullable flag, and no type is nullable in itself. This removes the question of what a nullable type nested inside another nullable type means, and it puts the flag where a columnar layout needs it, beside the validity bitmap. Struct fields also carry a \code{mutable} flag, meaning fixed at creation, which is the one mutability discipline checkable against a single immutable version; \S\ref{sec:versioning} returns to the disciplines that are not. Second, the dynamically typed \code{Value} carrier exists only on cold paths: interpreted evaluation, the external-function boundary and diagnostics. Consumers that execute on a hot path generate typed physical code from the shared IR and never box values, which is why the external UDF boundary converts Rust types to and from the protobuf wire form directly and keeps \code{Value} out of the signature.
+
+\subsection{Conformance and validation}
+
+A value can be wrong in two ways that consumers treat differently. It can fail \emph{conformance}, not matching its declared type (wrong variant, a null in a non-nullable slot, an enum ordinal out of range), which is a property of the bytes and is rejected at the wire. Or it can conform and violate a \emph{rule} attached to its entity type, such as \code{age >= 0} or \code{start < end}, which is quarantined for review rather than rejected. The two are distinct static effects, \code{MayNotConform} and \code{MayViolateRule}, and distinct runtime results, each carrying a navigation path to the failing slot.
+
+Rules use a hybrid representation in the manner of protovalidate~\cite{protovalidate}: a closed vocabulary of per-field constraints (bounds, lengths, pattern, membership) evaluated directly by the types crate, and an escape hatch carrying CEL source for cross-field rules. The types crate cannot depend on the expression compiler, so it collects escape-hatch rules as deferred work, each resolved to the path scope it applies to, and the consumer evaluates them with its own evaluator. Bounds carry a full \code{Value} rather than a float, so that a bound on a 64-bit integer or a decimal compares exactly.

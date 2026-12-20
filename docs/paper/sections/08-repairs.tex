@@ -1,0 +1,26 @@
+\section{Repairs}
+\label{sec:repairs}
+
+\subsection{Catalog}
+
+\paragraph{Make algebraic properties conditional on the binding.} \code{add} is commutative over \code{Numeric} and not over strings, bytes or lists. The catalog can say so by splitting the row into numeric addition and concatenation, which share the CEL operator and differ in the IR, or by letting \code{commutative} name the constraint classes over which it holds (\code{commutative: [Numeric]}). The second keeps one IR node and moves the decision to the normalizer, which then has to run after type checking so that the binding is known. Either way the normalizer's hand-written arms for \code{Add} and the others should go, so that commutativity is read from the catalog in exactly one place; the generated \code{is\_commutative()} already exists for that purpose.
+
+\paragraph{Make semantic dimensions explicit.} Null handling, overflow and error behavior are the dimensions on which the three languages most often disagree. Each should be a column with a value per language where they differ, and \code{mapped} should be derivable, true exactly when the per-language values agree, rather than asserted. Under that rule \code{equal} becomes \code{partial} with CEL's value-equality null semantics recorded beside Substrait's propagating ones, and a consumer chooses deliberately which to implement for CEL-sourced expressions. A row that leaves a dimension unstated would be reported as unaudited rather than as mapped.
+
+\paragraph{State the evaluator contract.} The catalog should say that IR evaluators must implement CEL's error-absorbing \code{\&\&} and \code{||}, since the normalizer relies on it, or the normalizer should stop reordering short-circuiting operators.
+
+\paragraph{Test the claims, not the names.} The Substrait check confirms that names exist. A semantic check is affordable for the scalar rows: evaluate each mapped row on a small table of edge-case inputs (nulls, extreme integers, empty strings, NaN) with a CEL interpreter and with the IR's reference evaluator, and fail on disagreement. Both of the false claims above would fail such a check on its first input. The normalizer should in turn be tested for meaning preservation: for random well-typed expressions $e$, evaluation of $e$ and of \code{normalize}$(e)$ must agree.
+
+\subsection{Store}
+
+\paragraph{Allocate identifiers under a lock the content does not need.} The cheapest correct allocation is a per-entity head row updated with \code{UPDATE heads SET v = v + 1 WHERE entity = \$1 RETURNING v} in the same transaction as the insert. The row lock serializes appenders to one entity and nobody else, which keeps the content coordination-free across entities. The same row is where the versioning design's one-head rule belongs: an append that names its expected parent becomes \code{WHERE entity = \$1 AND v = \$expected}, and a stale writer gets zero rows and a typed conflict rather than a lost update. Epoch numbers should come from a sequence.
+
+\paragraph{Add a publish unit.} A \code{publish} call that writes a set of versions in one transaction makes a publish atomic under MVCC, and a cut, which reads committed versions in one statement, then sees all of a publish or none of it. C3b checks this: with the same workload and the same cut, the number of torn epochs fell from 503 to 0. The cut should also run under REPEATABLE READ, because it selects entity versions and type versions in two statements, and under READ COMMITTED a publish that commits between them could pair an instance version with a type selection from a different instant.
+
+\paragraph{Create entities with their first version.} If an entity row and its first version are written in one call, there are no versionless entities, and every floating edge resolves in every epoch cut after the edge was written. This turns closure integrity into a consequence of referential integrity, which is what the algebra's design assumed. A cut that finds an unresolvable floating edge should fail rather than commit an epoch that cannot be read.
+
+\paragraph{Isolate tests.} Each integration test should run in its own schema or database, created and dropped by the test, so that the suite is correct under the default parallel runner.
+
+\subsection{One path grammar}
+
+The ecosystem has at least three path languages over the same value model: the validation layer's navigation path (field and index segments), JSONPath in the expression layer, and the shape inferencer's path and pattern types. The versioning design needs a fourth capability, selection by map key or declared element key, and says that the mutation side table must reuse the validation path rather than invent one. The same argument applies to all of them. \sys{} should own one path type with field, index, key and wildcard segments, and the others should be renderings of it.

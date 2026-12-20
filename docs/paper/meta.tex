@@ -1,0 +1,80 @@
+% _meta: Catalogs as Contracts for Shared Expression Semantics and Versioned Control-Plane State
+%
+% Build:  make   (-> ../target/paper/meta.pdf)
+%
+% Each section is its own file under sections/, so a section can be
+% dropped by commenting out its \input line below.
+%
+% Prose is soft-wrapped: one line per paragraph.
+
+\documentclass[sigconf,nonacm,screen]{acmart}
+\settopmatter{printfolios=true}
+
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+
+\definecolor{seriesA}{HTML}{257DE0}
+\definecolor{seriesB}{HTML}{F47230}
+\definecolor{inkmuted}{HTML}{666666}
+\definecolor{boxfill}{HTML}{F3F5F8}
+
+\lstdefinestyle{meta}{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true,
+  breakatwhitespace=true,
+  frame=lines,
+  framesep=3pt,
+  aboveskip=6pt,
+  belowskip=6pt,
+  xleftmargin=2pt,
+  xrightmargin=2pt
+}
+\lstset{style=meta}
+\emergencystretch=2em
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\sys}{\code{\_meta}}
+\newcommand{\landed}{Landed}
+\newcommand{\designed}{Designed}
+
+\begin{document}
+
+\title{\_meta: Catalogs as Contracts for Shared Expression Semantics and Versioned Control-Plane State}
+
+\author{Alex Cruise}
+\affiliation{%
+  \institution{Cluonflux}
+  \country{Canada}}
+\email{alex@cluonflux.com}
+
+\begin{abstract}
+When several systems evaluate the same user-written expressions and store values of the same types, they have to agree on what those expressions mean, and agreement maintained by convention decays. \sys{} is the substrate shared by a family of such systems, among them a shape inferencer. It holds a closed value-type system, a catalog in which each row maps one operation across an internal IR, the Common Expression Language and Substrait, code generation of the IR from that catalog with a content-hash guard against unreviewed drift, static effect and coeffect annotations, and a persistence algebra for versioned, cross-referencing control-plane entities on Postgres. This paper describes each part and then audits the claims they make. A catalog row is a claim that three languages agree on one operation, and two rows make claims that are false: \code{add} is marked commutative although CEL also uses it for string, list and byte concatenation, and the IR normalizer accordingly rewrites \code{"a" + s} into \code{s + "a"}; \code{equal} declares null-propagating semantics for an operator whose CEL meaning is not null-propagating. The persistence algebra's single write invariant, referential integrity, is sufficient for the immutable content it was designed around and insufficient for the store as built: under concurrency, about 70\% of appends to one entity and 88\% of epoch cuts fail with key collisions, about half of the epochs cut during a two-entity publish are torn, and an accepted floating reference can make every later closure through it unreadable. We give a repair for each, and check the publish repair, which removes torn epochs entirely in the same experiment.
+\end{abstract}
+
+\keywords{expression languages, CEL, Substrait, code generation, effect systems, coeffects, versioned storage, referential integrity, control planes}
+
+\maketitle
+
+\input{sections/01-introduction}
+\input{sections/02-values}
+\input{sections/03-catalog}
+\input{sections/04-codegen}
+\input{sections/05-algebra}
+\input{sections/06-versioning}
+\input{sections/07-audit}
+\input{sections/08-repairs}
+\input{sections/09-related}
+\input{sections/10-limitations}
+\input{sections/11-conclusion}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}

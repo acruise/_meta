@@ -1,0 +1,14 @@
+# Experiment harnesses for the paper (section 7). Not a workspace member;
+# build with CARGO_TARGET_DIR=../../../target to share artifacts.
+[package]
+name = "meta-paper-experiments"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+codegen = { path = "../../../codegen" }
+control-plane = { path = "../../../control-plane" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[workspace]
